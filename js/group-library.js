@@ -210,10 +210,51 @@
         const cancel = el('button', 'Zrušit', actions); cancel.type = 'button'; cancel.onclick = () => box.close();
         box.showModal(); return box;
     }
+    function readReferenceSource(text, filename = '') {
+        if (/\.ids$/i.test(filename) || text.trimStart().startsWith('<')) {
+            const result = global.IDS_IMPORTER.importIdsToDss(text, { fileName: filename });
+            if (!result.success || !result.jsonData) throw new Error('IDS se nepodařilo načíst.');
+            return result.jsonData;
+        }
+        return JSON.parse(text);
+    }
+    function sourcePicker(operation, read, ready) {
+        const box = dialog('Načíst zdrojový standard', 'standard-source-dialog');
+        el('p', operation, box);
+        el('p', '1. Vyberte zdrojový JSON / IDS. 2. Zkontrolujte načtený soubor. 3. Pokračujte k výběru dat. Do cílového standardu se zatím nic nezapisuje.', box);
+        const label = el('label', 'Zdrojový soubor JSON / IDS', box), input = el('input', undefined, box);
+        input.id = 'standard-source-file'; input.type = 'file'; input.accept = '.json,.ids,application/json,text/xml,application/xml'; label.htmlFor = input.id;
+        const status = el('p', 'Není vybraný zdrojový soubor.', box); status.setAttribute('role', 'status');
+        const error = el('p', '', box); error.className = 'hbh-picker-error'; error.setAttribute('role', 'alert');
+        const actions = el('div', undefined, box); actions.className = 'standard-toolbar';
+        const next = el('button', 'Pokračovat k výběru', actions); next.disabled = true;
+        el('button', 'Zrušit', actions).onclick = () => box.close();
+        let source, name = '', generation = 0;
+        input.onchange = async () => {
+            const token = ++generation, file = input.files?.[0]; source = undefined; next.disabled = true; error.textContent = '';
+            if (!file) { status.textContent = 'Není vybraný zdrojový soubor.'; return; }
+            status.textContent = 'Načítám: ' + file.name + '…';
+            try {
+                const text = await file.text(); if (token !== generation || !box.open) return;
+                source = read(text, file.name); name = file.name;
+                const data = source?.data;
+                status.textContent = 'Načteno: ' + name + (data ? ' · objektů ' + rows(source, 'DataObjects').length + ' · vlastností ' + rows(source, 'Properties').length + ' · skupin ' + rows(source, 'GroupsOfProperties').length + ' · číselníků ' + rows(source, 'CustomEnums').length : Array.isArray(source) ? ' · položek ' + source.length : '');
+                next.disabled = false;
+            } catch (failure) { if (token === generation) { source = undefined; status.textContent = 'Soubor se nepodařilo načíst.'; error.textContent = failure.message; } }
+        };
+        next.onclick = () => {
+            if (next.disabled || source === undefined) return;
+            box.close(); ready(source, name);
+        };
+        box.showModal(); return box;
+    }
     function importPicker(doc, apply) {
+        return sourcePicker('Importovat skupiny a vlastnosti', readSource, (source, name) => groupSelectionPicker(doc, apply, source, name));
+    }
+    function groupSelectionPicker(doc, apply, loadedSource, filename) {
         const box = dialog('Importovat skupiny a vlastnosti', 'group-import-dialog');
-        el('p', 'Vyberte JSON nebo IDS a označte skupiny a vlastnosti pro přidání do knihovny tohoto standardu. Existující definice se nepřepisují; shodné se znovu použijí. K datovým objektům se skupiny automaticky nepřiřazují.', box);
-        const label = el('label', 'Zdrojový soubor JSON / IDS', box), file = el('input', undefined, box); file.id = 'group-import-file'; file.type = 'file'; file.accept = '.json,.ids,application/json,text/xml,application/xml'; label.htmlFor = file.id;
+        el('p', 'Označte skupiny a vlastnosti pro přidání do knihovny tohoto standardu. Existující definice se nepřepisují; shodné se znovu použijí. K datovým objektům se skupiny automaticky nepřiřazují.', box);
+        el('p', 'Zdroj: ' + filename, box);
         const summary = el('p', 'Nejprve vyberte soubor.', box); summary.setAttribute('role', 'status');
         const search = el('input', undefined, box); search.id = 'group-import-search'; search.type = 'search'; search.placeholder = 'Hledat skupinu nebo vlastnost'; search.setAttribute('aria-label', search.placeholder); search.disabled = true;
         const controls = el('div', undefined, box); controls.className = 'standard-toolbar';
@@ -223,7 +264,7 @@
         const actions = el('div', undefined, box); actions.className = 'standard-toolbar';
         const save = el('button', 'Importovat vybrané', actions); save.id = 'group-import-save'; save.disabled = true;
         const cancel = el('button', 'Zrušit', actions); cancel.onclick = () => box.close();
-        let source, entries = [], selection = new Map(), generation = 0;
+        let source, entries = [], selection = new Map();
         const found = () => entries.filter(entry => norm([entry.group.name, ...entry.properties.flatMap(p => [p.nameCz, p.nameIfc])].join(' ')).includes(norm(search.value)));
         function update() {
             const selected = [...selection.values()].filter(ids => ids.size), propertyCount = selected.reduce((count, ids) => count + ids.size, 0);
@@ -260,16 +301,7 @@
         selectAll.disabled = clear.disabled = true;
         selectAll.onclick = () => { found().forEach(entry => selection.set(entry.group.guid, new Set(entry.properties.map(property => property.guid)))); draw(); };
         clear.onclick = () => { selection.clear(); draw(); }; search.oninput = draw;
-        file.onchange = async () => {
-            const selectedFile = file.files?.[0], token = ++generation;
-            source = null; entries = []; selection.clear(); list.replaceChildren(); save.disabled = true; search.disabled = selectAll.disabled = clear.disabled = true; error.textContent = '';
-            if (!selectedFile) { summary.textContent = 'Nejprve vyberte soubor.'; return; }
-            summary.textContent = 'Načítám skupiny a vlastnosti…';
-            try {
-                const text = await selectedFile.text(); if (token !== generation || !box.open) return;
-                source = readSource(text, selectedFile.name); entries = catalog(source); search.value = ''; search.disabled = selectAll.disabled = clear.disabled = false; draw();
-            } catch (failure) { if (token === generation) { error.textContent = failure.message; summary.textContent = 'Soubor se nepodařilo načíst.'; } }
-        };
+        source = loadedSource; entries = catalog(source); search.disabled = selectAll.disabled = clear.disabled = false; draw();
         save.onclick = () => { try {
             if (!source) return;
             const change = importGroups(doc, source, [...selection].map(([group, properties]) => ({ group, properties: [...properties] })));
@@ -442,5 +474,202 @@
         const cancel = el('button', 'Zrušit', actions); cancel.type = 'button'; cancel.onclick = () => box.close();
         box.showModal(); return box;
     }
-    global.DSS_GROUP_LIBRARY = { catalog, readSource, importGroups, createGroup, createPicker, importPicker, assignGroups, assignmentPicker, extendGroup, editProperty, propertyPicker, canRemoveProperty, removePropertyFromGroups, propertyRemovalPicker };
+    // Reference transfer deliberately copies assignments only, never definitions or requirements.
+    const exact = value => String(value ?? '').normalize('NFC').trim().toLocaleLowerCase('cs');
+    function referenceEntries(doc, kind) {
+        if (!['typeAspect', 'automation'].includes(kind)) throw new Error('Neznámý druh přiřazení.');
+        const table = kind === 'typeAspect' ? 'DataObjects' : 'Properties';
+        const groups = new Map();
+        for (const group of rows(doc, 'GroupsOfProperties')) for (const id of group.properties || []) {
+            if (!groups.has(id)) groups.set(id, new Set());
+            groups.get(id).add(group.name || '');
+        }
+        return rows(doc, table).map(row => {
+            const fields = Object.keys(row).filter(key => key.toLowerCase() === 'namehbh');
+            const commands = [...new Set(fields.flatMap(key => Array.isArray(row[key]) ? row[key] : [row[key]]).filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))];
+            const codes = row.typeAspectCode ? [String(row.typeAspectCode).trim()] : global.DSS_MATCHING?.aspectCodes(row) || [];
+            const values = kind === 'typeAspect' ? [...new Set(codes.filter(Boolean))] : commands;
+            return { guid: row.guid, row, name: row.nameCz || row.name || row.nameIfc || row.nameIFC || '(bez názvu)',
+                matchName: row.nameCz || row.name || '', ifc: row.nameIfc || row.nameIFC || '', groups: [...(groups.get(row.guid) || [])],
+                context: kind === 'typeAspect' ? row.groupOfDataObjectsCz || '' : [...(groups.get(row.guid) || [])].sort().join(' · '),
+                value: values.length === 1 ? values[0] : '', ambiguous: values.length > 1 };
+        });
+    }
+    function referenceProposals(target, source, kind) {
+        const targets = referenceEntries(target, kind), sources = referenceEntries(source, kind);
+        const sourceCounts = new Map();
+        for (const item of sources) sourceCounts.set(item.guid, (sourceCounts.get(item.guid) || 0) + 1);
+        const uniqueSources = sources.filter(item => item.guid && sourceCounts.get(item.guid) === 1), targetCounts = new Map();
+        const byGuid = new Map(), byName = new Map();
+        const index = (map, key, item) => { if (!key) return; if (!map.has(key)) map.set(key, []); if (!map.get(key).includes(item)) map.get(key).push(item); };
+        for (const item of uniqueSources) {
+            index(byGuid, exact(item.guid), item);
+            for (const name of kind === 'automation' ? [item.ifc, item.row.nameCz] : [item.matchName]) index(byName, exact(name), item);
+        }
+        for (const item of targets) targetCounts.set(item.guid, (targetCounts.get(item.guid) || 0) + 1);
+        return targets.map(item => {
+            if (!item.guid || targetCounts.get(item.guid) !== 1) return { target: item, source: null, reason: 'Nejednoznačné GUID cíle', blocked: true };
+            let candidates = byGuid.get(exact(item.guid)) || [], reason = 'Shoda GUID';
+            if (!candidates.length) {
+                candidates = [...new Set((kind === 'automation' ? [item.ifc, item.row.nameCz] : [item.matchName]).flatMap(name => byName.get(exact(name)) || []))];
+                reason = 'Úplná shoda názvu';
+                // Prefer a shared property group / object group when names repeat.
+                if (candidates.length > 1) {
+                    const scoped = candidates.filter(other => kind === 'automation'
+                        ? item.groups.some(group => group && other.groups.some(value => exact(value) === exact(group)))
+                        : item.context && exact(item.context) === exact(other.context));
+                    if (scoped.length) { candidates = scoped; reason += ' a skupiny'; }
+                }
+            }
+            const match = candidates.length === 1 ? candidates[0] : null;
+            return { target: item, source: match, reason: !match ? candidates.length ? 'Více shod — vyberte ručně' : 'Bez shody — vyberte ručně' : match.ambiguous ? 'Zdroj má více přiřazení — nelze převzít' : !match.value ? 'Zdroj nemá přiřazení' : reason };
+        });
+    }
+    function transferReferences(target, source, kind, pairs, replace = false) {
+        const targets = referenceEntries(target, kind), sources = referenceEntries(source, kind), used = new Set();
+        const changes = [], table = kind === 'typeAspect' ? 'DataObjects' : 'Properties';
+        const output = rows(target, table).slice(); let applied = 0, skipped = 0;
+        for (const pair of pairs) {
+            if (used.has(pair.targetGuid)) throw new Error('Cíl je vybraný vícekrát.');
+            used.add(pair.targetGuid);
+            const a = targets.filter(item => item.guid === pair.targetGuid), b = sources.filter(item => item.guid === pair.sourceGuid);
+            if (a.length !== 1 || b.length !== 1) throw new Error('Vybraná vazba nemá jednoznačné GUID.');
+            const current = a[0], incoming = b[0];
+            if (!incoming.value || incoming.ambiguous) throw new Error('Zdroj nemá jednoznačné přiřazení.');
+            if (current.ambiguous || (current.value && !replace) || current.value === incoming.value) { skipped++; continue; }
+            const index = rows(target, table).indexOf(current.row), next = { ...current.row };
+            if (kind === 'typeAspect') next.typeAspectCode = incoming.value;
+            else {
+                for (const key of Object.keys(next)) if (key.toLowerCase() === 'namehbh') delete next[key];
+                next.nameHBH = incoming.value;
+            }
+            for (const key of new Set([...Object.keys(current.row), ...Object.keys(next)])) if (JSON.stringify(current.row[key]) !== JSON.stringify(next[key])) {
+                changes.push({ keyChain: ['data', table, index, key], oldValue: current.row[key] ?? null, newValue: next[key] ?? null, action: Object.hasOwn(next, key) ? 'set' : 'remove' });
+            }
+            output[index] = next; applied++;
+        }
+        return { doc: changes.length ? { ...target, data: { ...target.data, [table]: output } } : target,
+            changes, kind: 'referenceTransfer', assignmentKind: kind, applied, skipped };
+    }
+    function referencePicker(doc, kind, apply) {
+        return sourcePicker(kind === 'typeAspect' ? 'Převzít typové aspekty z DS' : 'Převzít HBH automaty z DS', (text, filename) => {
+            const source = readReferenceSource(text, filename), table = kind === 'typeAspect' ? 'DataObjects' : 'Properties';
+            if (!Array.isArray(source?.data?.[table])) throw new Error('Zdroj neobsahuje ' + table + '.');
+            return source;
+        }, (source, filename) => referenceMatchingPicker(doc, source, kind, apply, filename));
+    }
+    function referenceMatchingPicker(doc, source, kind, apply, filename = 'Zdrojový DS') {
+        const box = dialog(kind === 'typeAspect' ? 'Párování typových aspektů' : 'Párování HBH automatů', 'reference-transfer-dialog');
+        box.className += ' reference-matching-dialog';
+        el('p', 'Vyberte cíl vlevo a zdroj vpravo a klikněte na Párovat. Níže můžete potvrdit návrhy jednotlivě nebo hromadně. Změny se zapíšou až tlačítkem Převzít potvrzená přiřazení.', box);
+        el('p', 'Zdroj: ' + filename + '. Přenášejí se jen přiřazení, ostatní obsah standardu se neslučuje. Automat platí pro všechna použití sdílené vlastnosti.', box);
+        const replaceLabel = el('label', undefined, box), replace = el('input', undefined, replaceLabel); replace.type = 'checkbox'; replace.id = 'reference-replace';
+        el('span', ' Povolit přepsání vyplněných přiřazení', replaceLabel);
+        const panel = el('section', undefined, box); panel.className = 'matching-panel reference-matching-panel';
+        const grid = el('div', undefined, panel); grid.className = 'matching-columns';
+        const left = el('div', undefined, grid), middle = el('div', undefined, grid), right = el('div', undefined, grid);
+        left.className = right.className = 'matching-column'; middle.className = 'matching-action';
+        const summary = el('p', '', middle), pair = el('button', 'Párovat ↔', middle); pair.id = 'reference-pair';
+        const proposals = referenceProposals(doc, source, kind), sources = referenceEntries(source, kind);
+        const targets = proposals.map(p => p.target), confirmed = new Map(), checked = new Set(), choice = { target: '', source: '' }, redraw = {};
+        const counts = new Map(); for (const item of sources) counts.set(item.guid, (counts.get(item.guid) || 0) + 1);
+        const canUse = (target, incoming) => target && incoming && target.guid && incoming.guid && !target.ambiguous && !incoming.ambiguous && incoming.value && target.value !== incoming.value && (!target.value || replace.checked);
+        const available = p => !p.blocked && counts.get(p.source?.guid) === 1 && canUse(p.target, p.source);
+        function picked() { return { target: targets.find(p => p.guid === choice.target), source: sources.find(p => p.guid === choice.source) }; }
+        function updatePair() {
+            const p = picked(), target = proposals.find(p => p.target.guid === choice.target);
+            pair.disabled = !target || target.blocked || counts.get(choice.source) !== 1 || !canUse(p.target, p.source);
+            summary.textContent = p.target && p.source ? p.target.name + ' ↔ ' + p.source.name + ' · ' + (p.target.value || 'Nepřiřazeno') + ' → ' + (p.source.value || 'Bez přiřazení') : 'Vyberte položku v obou sloupcích.';
+        }
+        function column(parent, side, entries, heading) {
+            el('h3', heading, parent);
+            const groupLabel = el('label', kind === 'automation' ? 'Skupina vlastností' : 'Skupina objektů', parent), group = el('select', undefined, parent);
+            group.id = 'reference-group-' + side; groupLabel.htmlFor = group.id;
+            el('option', 'Všechny skupiny', group).value = '';
+            const groups = [...new Set(entries.flatMap(p => kind === 'automation' ? p.groups : [p.context]))].filter(Boolean).sort((a,b) => a.localeCompare(b, 'cs'));
+            for (const name of groups) el('option', name, group).value = name;
+            group.value = '';
+            const label = el('label', 'Hledat název, přiřazení nebo GUID', parent), search = el('input', undefined, parent); search.type = 'search'; search.id = 'reference-search-' + side; label.htmlFor = search.id;
+            const count = el('small', '', parent), list = el('div', undefined, parent); list.className = 'matching-object-list';
+            const pages = el('div', undefined, parent); pages.className = 'matching-pagination'; let limit = 60;
+            function draw() {
+                list.replaceChildren(); pages.replaceChildren();
+                const found = entries.filter(p => (!group.value || (kind === 'automation' ? p.groups.includes(group.value) : p.context === group.value)) && norm([p.name,p.ifc,p.context,p.value,p.guid].join(' ')).includes(norm(search.value)));
+                count.textContent = found.length + ' položek';
+                for (const item of found.slice(0,limit)) {
+                    const button = el('button', undefined, list); button.type = 'button'; button.className = 'matching-object' + (choice[side] === item.guid ? ' is-selected' : ''); button.dataset.referenceSide = side; button.dataset.referenceGuid = item.guid;
+                    button.setAttribute('aria-pressed', String(choice[side] === item.guid));
+                    const p = side === 'target' ? proposals.find(p => p.target === item) : null;
+                    button.disabled = side === 'source' ? counts.get(item.guid) !== 1 || !item.value || item.ambiguous : p.blocked;
+                    el('strong', item.name, button); el('span', item.context || 'Bez skupiny', button);
+                    el('span', 'Přiřazení: ' + (item.ambiguous ? 'Nejednoznačné' : item.value || 'Nepřiřazeno'), button);
+                    el('small', item.guid || 'Chybí GUID', button);
+                    if (side === 'target' && confirmed.has(item.guid)) el('span', '✓ Potvrzeno k převzetí', button);
+                    button.onclick = () => { choice[side] = item.guid; draw(); updatePair(); };
+                }
+                if (!found.length) el('p', 'Žádná položka neodpovídá filtru.', list);
+                if (found.length > limit) { const more = el('button', 'Dalších 60', pages); more.onclick = () => { limit += 60; draw(); }; }
+            }
+            search.oninput = () => { limit = 60; draw(); }; group.onchange = () => { limit = 60; draw(); };
+            redraw[side] = draw; draw();
+        }
+        column(left, 'target', targets, kind === 'automation' ? 'Vlastnosti cílového DS' : 'Objekty cílového DS');
+        column(right, 'source', sources, kind === 'automation' ? 'Vlastnosti zdrojového DS' : 'Objekty zdrojového DS');
+        const paired = el('div', undefined, panel); paired.className = 'matching-pairs';
+        el('h3', 'Návrhy a potvrzené vazby', paired);
+        const filter = el('input', undefined, paired); filter.type = 'search'; filter.id = 'reference-proposal-search'; filter.placeholder = 'Hledat v návrzích a vazbách'; filter.setAttribute('aria-label', filter.placeholder);
+        const tools = el('div', undefined, paired); tools.className = 'standard-toolbar';
+        const selectedButton = el('button', 'Potvrdit označené návrhy', tools), all = el('button', 'Potvrdit všechny dostupné návrhy podle filtru', tools), clear = el('button', 'Zrušit potvrzené vazby', tools);
+        const status = el('p', '', paired); status.setAttribute('role','status');
+        const list = el('div', undefined, paired); list.className = 'reference-proposal-list';
+        const error = el('p','',box); error.className = 'hbh-picker-error'; error.setAttribute('role','alert');
+        const footer = el('div', undefined, box); footer.className = 'standard-toolbar';
+        const save = el('button', 'Převzít potvrzená přiřazení', footer); save.id = 'reference-transfer-save';
+        el('button', 'Zrušit', footer).onclick = () => box.close();
+        let proposalLimit = 60;
+        const visible = () => proposals.filter(p => (p.source || confirmed.has(p.target.guid)) && norm([p.target.name,p.target.context,p.source?.name,p.source?.value,confirmed.get(p.target.guid)?.source.name].join(' ')).includes(norm(filter.value)));
+        function drawPairs() {
+            list.replaceChildren(); const found = visible();
+            const table = el('table',undefined,list), head = el('tr',undefined,el('thead',undefined,table));
+            for (const title of ['Výběr','Cílový DS','Zdrojový DS','Stav / akce']) el('th',title,head);
+            const body = el('tbody',undefined,table);
+            for (const p of found.slice(0,proposalLimit)) {
+                const entry = confirmed.get(p.target.guid) || p, accepted = confirmed.has(p.target.guid), tr = el('tr',undefined,body);
+                const check = el('input',undefined,el('td',undefined,tr)); check.type = 'checkbox'; check.setAttribute('aria-label', 'Označit návrh: ' + p.target.name); check.disabled = accepted || !available(p); check.checked = !check.disabled && checked.has(p.target.guid);
+                check.onchange = () => { if(check.checked) checked.add(p.target.guid); else checked.delete(p.target.guid); updateActions(); };
+                const a = el('td',undefined,tr), b = el('td',undefined,tr), action = el('td',undefined,tr);
+                el('strong',p.target.name,a); el('small',p.target.context,a); el('span','Nyní: ' + (p.target.value || 'Nepřiřazeno'),a);
+                el('strong',entry.source?.name || 'Bez návrhu',b); el('small',entry.source?.context || '',b); el('span','Nově: ' + (entry.source?.value || 'Bez přiřazení'),b);
+                el('small',accepted ? '✓ Potvrzeno · ' + entry.reason : p.reason,action);
+                const button = el('button',accepted ? 'Zrušit vazbu' : 'Potvrdit návrh',action); button.disabled = !accepted && !available(p);
+                button.onclick = () => { if(accepted) confirmed.delete(p.target.guid); else confirmed.set(p.target.guid,p); checked.delete(p.target.guid); refresh(); };
+            }
+            if(!found.length) el('p','Žádné návrhy. Vyberte položky v horních sloupcích a spárujte je ručně.',list);
+            if(found.length > proposalLimit) { const more = el('button','Dalších 60 návrhů',list); more.onclick = () => { proposalLimit += 60; drawPairs(); }; }
+            updateActions();
+        }
+        function updateActions() {
+            status.textContent = 'Cílů ' + targets.length + ' · dostupných návrhů ' + proposals.filter(available).length + ' · potvrzených vazeb ' + confirmed.size;
+            save.disabled = !confirmed.size; clear.disabled = !confirmed.size;
+            selectedButton.disabled = !proposals.some(p => checked.has(p.target.guid) && available(p) && !confirmed.has(p.target.guid));
+            all.disabled = !visible().some(p => available(p) && !confirmed.has(p.target.guid));
+        }
+        function refresh() { redraw.target(); redraw.source(); updatePair(); drawPairs(); }
+        pair.onclick = () => {
+            if(pair.disabled) return;
+            const p = picked(); confirmed.set(p.target.guid,{ ...p, reason: 'Ruční párování' }); checked.delete(p.target.guid); choice.target = choice.source = ''; refresh();
+        };
+        function accept(items) { for(const p of items) if(available(p) && !confirmed.has(p.target.guid)) { confirmed.set(p.target.guid,p); checked.delete(p.target.guid); } refresh(); }
+        all.onclick = () => accept(visible()); selectedButton.onclick = () => accept(proposals.filter(p => checked.has(p.target.guid)));
+        clear.onclick = () => { confirmed.clear(); checked.clear(); refresh(); };
+        filter.oninput = () => { proposalLimit = 60; drawPairs(); };
+        replace.onchange = () => { confirmed.clear(); checked.clear(); refresh(); };
+        save.onclick = () => { try {
+            const pairs = [...confirmed.values()].map(p => ({ targetGuid:p.target.guid, sourceGuid:p.source.guid }));
+            const change = transferReferences(doc,source,kind,pairs,replace.checked);
+            if(change.changes.length) apply(change); box.close();
+        } catch(failure) { error.textContent = failure.message; } };
+        refresh(); box.showModal(); return box;
+    }
+    global.DSS_GROUP_LIBRARY = { sourcePicker, readReferenceSource, groupSelectionPicker, referenceMatchingPicker, referenceEntries, referenceProposals, transferReferences, referencePicker, catalog, readSource, importGroups, createGroup, createPicker, importPicker, assignGroups, assignmentPicker, extendGroup, editProperty, propertyPicker, canRemoveProperty, removePropertyFromGroups, propertyRemovalPicker };
 })(window);

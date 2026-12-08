@@ -9,6 +9,14 @@ Server lze ověřit příkazem `node spojovac-server.cjs --smoke` z nadřazené 
 
 ## Prohlížení standardu
 
+### Převzetí přiřazení z jiného standardu bez sloučení
+
+Import skupin, import číselníků a převzetí typových aspektů / HBH automatů používají stejné úvodní okno **Načíst zdrojový standard**: vyberte JSON / IDS, zkontrolujte název a přehled načteného obsahu a stiskněte **Pokračovat k výběru**. Samotné načtení nic nemění.
+
+V objektovém i skupinovém pohledu jsou tlačítka **Převzít typové aspekty z DS…** a **Převzít HBH automaty z DS…**. Párování má stejný princip jako párování vlastností: vlevo cílový DS, vpravo zdrojový DS, v každém sloupci filtr skupiny a hledání. Označte položku na obou stranách a potvrďte **Párovat ↔**. Pod sloupci jsou **Návrhy a potvrzené vazby**, současné a nové hodnoty a jednotlivé potvrzování / rušení vazeb. Návrhy lze označit a potvrdit hromadně nebo potvrdit všechny dostupné podle filtru. Ruční vazby se hromadným potvrzením nepřepisují. Shoda GUID má přednost, jinak se nabízí úplná shoda názvu se zohledněním skupiny. Podobné názvy se automaticky nepárují. Nejednoznačnosti vyřešte ručně v horních sloupcích. Prázdná nebo nejednoznačná zdrojová přiřazení se nepřenášejí.
+
+Do dokumentu se zapisuje až přes **Převzít potvrzená přiřazení**; **Zrušit** nic nemění. Ve výchozím stavu není nic potvrzeno a vyplněné hodnoty jsou chráněné; jejich přepsání vyžaduje samostatnou volbu. Změna této volby zruší dosavadní potvrzení. Přenáší se pouze `typeAspectCode` nebo `nameHBH` do existujících definic. HBH automat ovlivní všechna použití sdílené vlastnosti a zapíše se do `nameHBH`. Zdrojové automaty se při tomto importu neodvozují z `nameIFC`; přebírají se pouze skutečně uložená přiřazení. U IDS se typový aspekt čte ze stávajících klasifikací. Dokumenty ani knihovny se neslučují. Upravený standard uložte tlačítkem **Stáhnout DSS1 / DSS2 / výsledek**. Import číselníků zůstává na záložce **Číselníky hodnot**, nyní se stejným úvodním výběrem zdroje.
+
 Vlastnosti zobrazují také `nameHBH` / `NameHBH` jako štítek **HBHBIM: příkaz** (například `StationingFrom`, `QuantityVolume`). Je vidět v objektovém i skupinovém pohledu, na kartách párování a ve spárovaných dvojicích. Příkazy lze hledat v detailu vlastností a v párování. Velikost písmen názvu pole se nepřepisuje, příkazy zůstávají zachované při spojování a slouží jako popis automatizací HBHBIM; prohlížeč je nespouští.
 
 V prohlížeči je pro přiřazení samostatný sloupec **HBHBIM automat** s tlačítkem **Vybrat automat**. Výběr obsahuje unikátní příkazy ze všech načtených standardů a jejich vlastnosti; hledá podle kódu i názvu vlastnosti. Příkaz lze vybrat z nabídky, zadat nový nebo odebrat. Změna se použije až po **Uložit přiřazení**, **Zrušit** nic nemění. Upravený dokument se stáhne příslušným tlačítkem **Stáhnout DSS1 / DSS2 / výsledek**.

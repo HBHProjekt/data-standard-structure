@@ -433,6 +433,12 @@
         const pagination = el('div', undefined, sidebar); pagination.className = 'matching-pagination';
         const detail = el('div', undefined, layout); detail.className = 'standard-detail';
         const tabButtons = new Map();
+        const referenceActions = el('div', undefined, sidebar); referenceActions.className = 'group-library-actions';
+        for (const [kind, text] of [['typeAspect', 'Převzít typové aspekty z DS…'], ['automation', 'Převzít HBH automaty z DS…']]) {
+            const button = el('button', text, referenceActions); button.type = 'button'; button.id = 'standard-import-' + kind;
+            button.disabled = typeof options.onChange !== 'function';
+            button.onclick = () => global.DSS_GROUP_LIBRARY.referencePicker(doc, kind, change => options.onChange(change.doc, change));
+        }
         const addEnum = el('button', '＋ Přidat vlastní číselník', sidebar); addEnum.type = 'button'; addEnum.id = 'standard-enum-add';
         addEnum.disabled = typeof options.onChange !== 'function';
         addEnum.onclick = () => enumerationPicker(doc, change => {
@@ -443,19 +449,13 @@
         exportEnums.disabled = !rows(doc, 'CustomEnums').length; exportEnums.onclick = () => downloadEnumerations(doc);
         const importEnums = el('button', 'Importovat číselníky…', sidebar); importEnums.type = 'button'; importEnums.id = 'standard-enum-import';
         importEnums.disabled = typeof options.onChange !== 'function';
-        const importFile = el('input', undefined, sidebar); importFile.type = 'file'; importFile.accept = '.json,application/json'; importFile.hidden = true;
         const importError = el('p', '', sidebar); importError.className = 'hbh-picker-error'; importError.setAttribute('role', 'alert');
-        importEnums.onclick = () => { importFile.value = ''; importFile.click(); };
-        importFile.onchange = async () => {
-            const file = importFile.files?.[0]; if (!file) return;
-            try {
-                const incoming = readEnumerations(await file.text()); importError.textContent = '';
-                enumerationImportPicker(doc, incoming, change => {
-                    state.mode = 'enums'; state.query = ''; state.group = ''; state.page = 0;
-                    options.onChange(change.doc, change);
-                });
-            } catch (failure) { importError.textContent = 'Import číselníků: ' + failure.message; }
-        };
+        importEnums.onclick = () => global.DSS_GROUP_LIBRARY.sourcePicker('Importovat číselníky hodnot', (text, filename) => {
+            return readEnumerations(global.DSS_GROUP_LIBRARY.readReferenceSource(text, filename));
+        }, incoming => enumerationImportPicker(doc, incoming, change => {
+            state.mode = 'enums'; state.query = ''; state.group = ''; state.page = 0;
+            options.onChange(change.doc, change);
+        }));
         const groupActions = el('div', undefined, sidebar); groupActions.className = 'group-library-actions';
         const applyGroups = change => {
             state.mode = 'groups'; state.selected = change.selectedName; state.query = ''; state.group = ''; state.page = 0;
@@ -478,6 +478,7 @@
         }
         function catalog() { return state.mode === 'objects' ? model.objects : state.mode === 'groups' ? model.groupsCatalog() : model.enumsCatalog(); }
         function setup() {
+            referenceActions.hidden = state.mode === 'enums';
             addEnum.hidden = state.mode !== 'enums';
             groupActions.hidden = state.mode !== 'groups';
             objectActions.hidden = state.mode !== 'objects';

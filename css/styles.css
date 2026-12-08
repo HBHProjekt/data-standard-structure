@@ -38,6 +38,17 @@ body {
 .hbh-command-help > summary { color: #694590; cursor: pointer; font-size: 12px; }
 .hbh-command-help p { margin: 5px 0; }
 .group-library-dialog { width: min(980px, 90vw); }
+.reference-matching-dialog { width: min(1440px, 94vw); box-sizing: border-box; }
+.reference-matching-panel { margin: 16px 0; padding: 12px; }
+.reference-matching-dialog .matching-object-list { height: 320px; }
+.reference-proposal-list { max-height: 420px; overflow: auto; }
+.reference-matching-dialog .matching-pairs th:last-child { width: 180px; }
+.reference-matching-dialog .matching-pairs th:first-child { width: 60px; }
+@media (max-width: 700px) {
+    .reference-matching-dialog .matching-columns { grid-template-columns: minmax(0, 1fr); }
+    .reference-matching-dialog .matching-action { grid-row: auto; grid-column: auto; }
+    .reference-matching-dialog .matching-pairs table { min-width: 650px; }
+}
 .group-create-property { display: grid; grid-template-columns: 2fr 2fr 1fr 1fr auto; gap: 10px; align-items: end; padding: 10px 0; border-bottom: 1px solid #ddd; }
 .group-create-property > label { min-width: 0; font-size: 13px; }
 .standard-properties .property-edit-button { display: block; padding: 7px 9px; margin: 5px 0; background: #235c3e; font-size: 12px; }
