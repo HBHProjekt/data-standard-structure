@@ -4,6 +4,7 @@
     const rows = (doc, table) => Array.isArray(doc.data?.[table]) ? doc.data[table] : [];
     const objectGroups = obj => obj.loin?.nongraphical?.groupsOfProperties || [];
     const models = new WeakMap();
+    const viewerTabs = [['objects', 'Objekty → požadované vlastnosti'], ['groups', 'Skupiny → vlastnosti'], ['properties', 'Vlastnosti'], ['enums', 'Číselníky hodnot']];
     function enumValues(row) { return (Array.isArray(row?.enumList) ? row.enumList : Array.isArray(row?.values) ? row.values : []).map(item => item && typeof item === 'object' && Object.hasOwn(item, 'value') ? item.value : item); }
     function summarizeValue(value) {
         if (!value) return '';
@@ -46,7 +47,7 @@
             const result = { row: obj, groups, propertyCount: new Set(groups.flatMap(g => g.items.map(i => i.property.guid))).size, metadata };
             details.set(guid, result); return result;
         }
-        let groupCatalog, enums;
+        let groupCatalog, propertyCatalog, enums;
         function groupsCatalog() {
             if (groupCatalog) return groupCatalog;
             const grouped = new Map();
@@ -61,6 +62,22 @@
             }
             groupCatalog = [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, 'cs')); return groupCatalog;
         }
+        function propertiesCatalog() {
+            if (propertyCatalog) return propertyCatalog;
+            const memberships = new Map();
+            for (const group of groupsCatalog()) for (const id of group.properties) {
+                if (!memberships.has(id)) memberships.set(id, []);
+                memberships.get(id).push(group.name);
+            }
+            propertyCatalog = rows(doc, 'Properties').map(row => {
+                const nameIfc = row.nameIfc || row.nameIFC || '';
+                const name = row.nameCz || nameIfc || '(bez názvu)';
+                const groups = memberships.get(row.guid) || [];
+                const commands = global.DSS_MODEL.hbhCommands(row).flatMap(command => [command, global.DSS_HBH_AUTOMATIONS?.label(command)]);
+                return { key: row.guid, row, name, nameIfc, groups, search: norm([name, nameIfc, row.guid, ...groups, ...commands].join(' ')) };
+            }).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+            return propertyCatalog;
+        }
         function enumsCatalog() {
             if (enums) return enums;
             const used = new Map();
@@ -70,7 +87,7 @@
                 return { key: row.guid, name, group: '', row, names, search: norm([name, ...names].join(' ')) };
             }); return enums;
         }
-        const result = { doc, objects, get, objectDetail, groupsCatalog, enumsCatalog };
+        const result = { doc, objects, get, objectDetail, groupsCatalog, propertiesCatalog, enumsCatalog };
         models.set(doc, result); return result;
     }
     function el(tag, text, parent) {
@@ -413,7 +430,7 @@
     function renderEmpty(root) {
         root.replaceChildren();
         const tabs = el('div', undefined, root); tabs.className = 'standard-tabs';
-        for (const [mode, text] of [['objects', 'Objekty → požadované vlastnosti'], ['groups', 'Skupiny → vlastnosti'], ['enums', 'Číselníky hodnot']]) {
+        for (const [mode, text] of viewerTabs) {
             const button = el('button', text, tabs); button.id = 'standard-tab-' + mode; button.disabled = true;
         }
         el('p', 'Načtěte soubor a zvolte DSS1, DSS2 nebo výsledek pro prohlížení a úpravy.', root);
@@ -472,11 +489,18 @@
             state.detailQueries['objects|' + state.selected] = '';
             options.onChange(change.doc, change);
         });
-        for (const [mode, text] of [['objects', 'Objekty → požadované vlastnosti'], ['groups', 'Skupiny → vlastnosti'], ['enums', 'Číselníky hodnot']]) {
+        for (const [mode, text] of viewerTabs) {
             const button = el('button', text, tabs); button.id = 'standard-tab-' + mode; tabButtons.set(mode, button);
             button.onclick = () => { state.mode = mode; state.selected = ''; state.query = ''; state.group = ''; state.page = 0; search.value = ''; setup(); };
         }
-        function catalog() { return state.mode === 'objects' ? model.objects : state.mode === 'groups' ? model.groupsCatalog() : model.enumsCatalog(); }
+        function catalog() {
+            switch (state.mode) {
+                case 'groups': return model.groupsCatalog();
+                case 'properties': return model.propertiesCatalog();
+                case 'enums': return model.enumsCatalog();
+                default: return model.objects;
+            }
+        }
         function setup() {
             referenceActions.hidden = state.mode === 'enums';
             addEnum.hidden = state.mode !== 'enums';
@@ -484,7 +508,8 @@
             objectActions.hidden = state.mode !== 'objects';
             exportEnums.hidden = importEnums.hidden = importError.hidden = state.mode !== 'enums';
             for (const [mode, button] of tabButtons) button.setAttribute('aria-pressed', String(mode === state.mode));
-            searchLabel.textContent = state.mode === 'objects' ? 'Hledat objekt nebo CCI kód' : state.mode === 'groups' ? 'Hledat skupinu' : 'Hledat číselník';
+            const searchLabels = { objects: 'Hledat objekt nebo CCI kód', groups: 'Hledat skupinu', properties: 'Hledat vlastnost podle názvu, skupiny, GUID nebo HBHBIM příkazu', enums: 'Hledat číselník' };
+            searchLabel.textContent = searchLabels[state.mode];
             groupLabel.hidden = groupFilter.hidden = state.mode !== 'objects'; groupFilter.replaceChildren();
             el('option', 'Všechny skupiny objektů', groupFilter).value = '';
             if (state.mode === 'objects') for (const group of [...new Set(model.objects.map(x => x.group))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'cs'))) el('option', group, groupFilter).value = group;
@@ -503,6 +528,10 @@
                 if (item.code) el('span', item.code, button).className = 'matching-aspect-code';
                 if (item.group) el('small', item.group, button);
                 if (state.mode === 'groups') el('small', `${item.properties.size} vlastností`, button);
+                if (state.mode === 'properties') {
+                    if (item.nameIfc && item.nameIfc !== item.name) el('small', item.nameIfc, button);
+                    el('small', item.groups.length ? item.groups.join(' · ') : 'Bez skupiny', button);
+                }
                 if (state.mode === 'enums') el('small', `${enumValues(item.row).length} hodnot`, button);
                 button.onclick = () => { state.selected = item.key; drawDetail(); drawList(); };
             }
@@ -695,6 +724,11 @@
             editors.clear();
             detail.replaceChildren(); const item = catalog().find(x => x.key === state.selected); if (!item) { el('p', 'Vyberte položku vlevo.', detail); return; }
             el('h3', item.name, detail); if (item.code) el('p', item.code, detail).className = 'matching-aspect-code';
+            if (state.mode === 'properties') {
+                el('p', item.groups.length ? 'Skupiny: ' + item.groups.join(' · ') : 'Vlastnost není přiřazena ke skupině.', detail);
+                propertiesTable(detail, [{ property: item.row, rules: [] }]);
+                return;
+            }
             if (state.mode === 'enums') {
                 if (item.names.length) el('p', 'Použití ve vlastnostech: ' + item.names.join(', '), detail);
                 const controls = el('div', undefined, detail); controls.className = 'standard-toolbar';
