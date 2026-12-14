@@ -6,6 +6,44 @@
     const models = new WeakMap();
     const viewerTabs = [['objects', 'Objekty → požadované vlastnosti'], ['groups', 'Skupiny → vlastnosti'], ['properties', 'Vlastnosti'], ['enums', 'Číselníky hodnot']];
     function enumValues(row) { return (Array.isArray(row?.enumList) ? row.enumList : Array.isArray(row?.values) ? row.values : []).map(item => item && typeof item === 'object' && Object.hasOwn(item, 'value') ? item.value : item); }
+    function defaultValueKind(dataType, ifcType) {
+        const type = norm(dataType), ifc = norm(ifcType);
+        if (['ifcboolean', 'ifclogical'].includes(ifc)) return 'boolean';
+        if (ifc === 'ifcpositiveinteger') return 'positiveInteger';
+        if (ifc === 'ifcinteger') return 'integer';
+        if (['ifcdate', 'ifcdatetime'].includes(ifc)) return 'date';
+        if (ifc === 'ifcreal' || ifc.endsWith('measure') && !['ifcdescriptivemeasure', 'ifccompoundplaneanglemeasure'].includes(ifc)) {
+            return type === 'integer' ? 'integer' : 'number';
+        }
+        if (['real', 'doubleprecision', 'singleprecision', 'precision', 'double', 'float', 'decimal', 'number'].includes(type)) return 'number';
+        if (['integer', 'boolean', 'date'].includes(type)) return type;
+        return 'text';
+    }
+    function validDefaultDate(value) {
+        const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)?$/.exec(value);
+        const czech = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$/.exec(value);
+        if (!iso && !czech) return false;
+        const [year, month, day] = (iso ? iso.slice(1) : [czech[3], czech[2], czech[1]]).map(Number);
+        const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+        const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        return year > 0 && day >= 1 && day <= days[month - 1];
+    }
+    function defaultValueError(kind, value) {
+        const text = value.trim();
+        if (!text || text === '<auto>') return '';
+        if (text === '<různé>') return 'Zadejte konkrétní hodnotu. Značka <různé> slouží pouze k zobrazení.';
+        if (kind === 'integer' || kind === 'positiveInteger') {
+            const number = Number(text);
+            const minimum = kind === 'positiveInteger' ? 1 : -2147483648;
+            if (!/^[+-]?\d+$/.test(text) || number < minimum || number > 2147483647) {
+                return kind === 'positiveInteger' ? 'Zadejte kladné celé číslo v rozsahu 1 až 2 147 483 647.' : 'Zadejte celé číslo v rozsahu −2 147 483 648 až 2 147 483 647.';
+            }
+        }
+        if (kind === 'number' && (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(Number(text.replace(',', '.'))))) return 'Zadejte číslo, například 12,5 nebo 12.5.';
+        if (kind === 'date' && !validDefaultDate(text)) return 'Zadejte platné datum, například 2026-12-31 nebo 31.12.2026.';
+        if (kind === 'boolean' && !/^(?:true|false|1|0|yes|no|y|n)$/i.test(text)) return 'Zadejte logickou hodnotu true/false, 1/0 nebo yes/no.';
+        return '';
+    }
     function summarizeValue(value) {
         if (!value) return '';
         if (value.kind === 'simpleValue') return 'Požadovaná hodnota: ' + value.value;
@@ -618,6 +656,38 @@
             more();
             if (items.length > shown) { const button = el('button', 'Zobrazit dalších 40 vlastností', parent); button.onclick = () => { more(); if (shown >= items.length) button.remove(); }; }
         }
+        let defaultEditorIndex = 0;
+        function validateDefaultInput(parent, input, property, choices, allowEmptyChoice) {
+            const kind = defaultValueKind(model.get('DataTypes', property.dataType)?.type, model.get('IfcTypes', property.ifcType)?.type);
+            const choiceCount = choices?.length;
+            const error = el('p', '', parent); error.className = 'hbh-picker-error';
+            error.id = 'standard-default-error-' + ++defaultEditorIndex;
+            error.setAttribute('role', 'status');
+            input.setAttribute('aria-describedby', error.id);
+            if (!choices && kind !== 'text') {
+                const hints = { integer: 'Celé číslo', positiveInteger: 'Kladné celé číslo', number: 'Např. 12,5', date: 'Např. 2026-12-31', boolean: 'true / false' };
+                input.placeholder = hints[kind];
+            }
+            function show(message) {
+                error.textContent = message;
+                error.hidden = !message;
+                input.setAttribute('aria-invalid', String(Boolean(message)));
+            }
+            function read() {
+                if (!choices) {
+                    const message = defaultValueError(kind, input.value);
+                    show(message);
+                    return message ? undefined : kind === 'text' ? input.value : input.value.trim();
+                }
+                if (input.value === '' && allowEmptyChoice) { show(''); return ''; }
+                const index = Number(input.value);
+                if (!/^\d+$/.test(input.value) || index >= choiceCount) { show('Vyberte platnou hodnotu z číselníku.'); return undefined; }
+                show(''); return choices[index];
+            }
+            if (!choices) input.oninput = read;
+            show('');
+            return { read, clear: () => show('') };
+        }
         function propertyDefaultEditor(parent, property) {
             parent.className = 'standard-default-editor';
             const enumeration = model.get('CustomEnums', property.customEnum);
@@ -631,7 +701,9 @@
             } else input.type = 'text';
             const clear = el('button', 'Vymazat default', parent); clear.type = 'button'; clear.disabled = input.disabled;
             const note = el('small', 'Obecná hodnota pro všechny objekty bez vlastního přepisu.', parent); note.setAttribute('role', 'status');
+            const validation = validateDefaultInput(parent, input, property, choices, true);
             function refresh() {
+                validation.clear();
                 if (choices) {
                     let index = choices.findIndex(value => JSON.stringify(value) === JSON.stringify(property.defaultValue));
                     if (index < 0 && property.defaultValue !== undefined && property.defaultValue !== null && property.defaultValue !== '') {
@@ -647,8 +719,12 @@
                 for (const sync of editors.get(property.guid) || []) sync();
                 note.textContent = 'Uloženo do pracovního standardu. Platí pro všechny objekty bez vlastního přepisu.';
             }
-            input.onchange = () => save(choices ? input.value === '' ? '' : choices[Number(input.value)] : input.value);
-            clear.onclick = () => save('');
+            input.onchange = () => {
+                if (input.disabled) return;
+                const value = validation.read();
+                if (value !== undefined) save(value);
+            };
+            clear.onclick = () => { if (!clear.disabled) save(''); };
             if (!editors.has(property.guid)) editors.set(property.guid, []);
             editors.get(property.guid).push(refresh);
             refresh();
@@ -663,12 +739,15 @@
             const choices = enumeration ? enumValues(enumeration) : null;
             const input = el(choices ? 'select' : 'input', undefined, parent);
             input.setAttribute('aria-label', 'Default pro objekt: ' + title);
+            input.disabled = mode.disabled = typeof options.onChange !== 'function';
             if (choices) {
                 el('option', 'Vyberte hodnotu…', input).value = '';
                 choices.forEach((value, index) => { el('option', typeof value === 'object' ? JSON.stringify(value) : String(value), input).value = String(index); });
             } else input.type = 'text';
             const note = el('small', '', parent); note.setAttribute('role', 'status');
+            const validation = validateDefaultInput(parent, input, property, choices, false);
             function refresh() {
+                validation.clear();
                 const entry = global.DSS_MODEL.propertyDefault(object, property.guid);
                 mode.value = !entry ? 'inherit' : entry.defaultValue === null ? 'none' : 'custom';
                 input.hidden = mode.value !== 'custom';
@@ -681,7 +760,7 @@
                         }
                         input.value = String(index);
                     } else input.value = typeof entry.defaultValue === 'object' ? JSON.stringify(entry.defaultValue) : String(entry.defaultValue);
-                }
+                } else input.value = '';
                 note.textContent = !entry ? 'Obecný default: ' + (property.defaultValue === undefined || property.defaultValue === null ? 'nenastaven' : String(property.defaultValue)) : entry.defaultValue === null ? 'Obecný default se nepoužije.' : 'Hodnota platí pouze pro tento objekt.';
             }
             function save(value) {
@@ -692,17 +771,19 @@
                 note.textContent += ' Uloženo do pracovního standardu.';
             }
             mode.onchange = () => {
+                if (mode.disabled) return;
                 if (mode.value === 'inherit') save(undefined);
                 else if (mode.value === 'none') save(null);
                 else {
                     input.hidden = false;
-                    if (choices && input.value === '') { note.textContent = 'Vyberte a uložte hodnotu číselníku.'; input.focus(); }
-                    else save(choices ? choices[Number(input.value)] : input.value);
+                    note.textContent = 'Zadejte vlastní hodnotu pro tento objekt.';
+                    input.focus();
                 }
             };
             input.onchange = () => {
-                if (choices && input.value === '') return;
-                save(choices ? choices[Number(input.value)] : input.value);
+                if (input.disabled || mode.value !== 'custom') return;
+                const value = validation.read();
+                if (value !== undefined) save(value);
             };
             if (!editors.has(property.guid)) editors.set(property.guid, []);
             editors.get(property.guid).push(refresh);
