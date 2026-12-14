@@ -470,7 +470,7 @@
         const document = model.createEmptyDocument();
         const diagnostics = parsed.diagnostics.slice();
         const sourceName = options.fileName || "IDS import";
-        const groupByName = new Map();
+        const groupByDefinition = new Map();
         const propertyBySignature = new Map();
         const enumBySignature = new Map();
         const dataTypeByKey = new Map();
@@ -497,6 +497,7 @@
 
         document.use = "IDS Import";
         document.version = parsed.info && parsed.info.version ? parsed.info.version : "1.0";
+        document.fileType = "DatovyStandard";
         document.data.Units.push(defaultUnit);
         document.data.GeometricalTypes.push(defaultGeometricalType);
         document.data.Colors.push(defaultColor);
@@ -542,20 +543,17 @@
             return enumBySignature.get(signature);
         }
 
-        function ensureGroup(groupName) {
-            const key = groupName || "IDS Imported Properties";
-            if (!groupByName.has(key)) {
-                const row = {
-                    guid: createGuid(),
-                    name: key,
-                    properties: []
-                };
+        function ensureGroup(name, properties) {
+            // Share only complete, identical groups. Preserve property order.
+            const key = JSON.stringify([name, properties]);
+            if (!groupByDefinition.has(key)) {
+                const row = { guid: createGuid(), name: name, properties: properties };
                 document.data.GroupsOfProperties.push(row);
-                groupByName.set(key, row);
+                groupByDefinition.set(key, row);
                 stats.mappedGroups++;
             }
 
-            return groupByName.get(key);
+            return groupByDefinition.get(key);
         }
 
         function ensureProperty(requirement) {
@@ -647,9 +645,8 @@
                 ));
             });
 
-            const groupGuids = [];
-            const enumGuids = [];
-            const groupsTouched = new Set();
+            const propertiesByGroup = new Map();
+            const enumGuids = new Set();
 
             propertyRequirements.forEach(function (requirement) {
                 if (!requirement.values.baseName) {
@@ -662,31 +659,13 @@
                     ));
                 }
 
-                // Each specification owns its property list. Sharing a Pset row would
-                // otherwise add requirements from unrelated specifications.
-                const groupKey = specification.identifier + "|" + stats.mappedDataObjects + "|" + (requirement.values.propertySet || "IDS Imported Properties");
-                if (!groupByName.has(groupKey)) {
-                    const row = { guid: createGuid(), name: requirement.values.propertySet || "IDS Imported Properties", properties: [] };
-                    groupByName.set(groupKey, row);
-                    document.data.GroupsOfProperties.push(row);
-                    stats.mappedGroups++;
-                }
-                const group = groupByName.get(groupKey);
+                const groupName = requirement.values.propertySet || "IDS Imported Properties";
+                if (!propertiesByGroup.has(groupName)) propertiesByGroup.set(groupName, new Set());
                 const property = ensureProperty(requirement);
-
-                if (!group.properties.includes(property.guid)) {
-                    group.properties.push(property.guid);
-                }
-
-                if (!groupsTouched.has(group.guid)) {
-                    groupGuids.push(group.guid);
-                    groupsTouched.add(group.guid);
-                }
-
-                if (property.customEnum && !enumGuids.includes(property.customEnum)) {
-                    enumGuids.push(property.customEnum);
-                }
+                propertiesByGroup.get(groupName).add(property.guid);
+                if (property.customEnum) enumGuids.add(property.customEnum);
             });
+            const groupGuids = Array.from(propertiesByGroup, ([name, properties]) => ensureGroup(name, [...properties]).guid);
 
             document.data.DataObjects.push({
                 guid: createGuid(),
@@ -705,7 +684,7 @@
                 loin: {
                     nongraphical: {
                         groupsOfProperties: groupGuids,
-                        customEnums: enumGuids,
+                        customEnums: [...enumGuids],
                         relatedStandards: []
                     },
                     graphical: {

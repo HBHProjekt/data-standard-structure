@@ -1117,7 +1117,9 @@ $('#download-merge').click(function () {
         }
 
         const jsonData = window.DSS_DOCUMENTS.read(fileInputMerged);
-        const jsonContent = JSON.stringify(jsonData, null, 2);
+        const jsonContent = window.DSS_DOCUMENTS.serializeForDownload(jsonData, {
+            includeIds: document.getElementById('download-include-ids')?.checked
+        });
         downloadJsonFile(jsonContent, "merged.json");
     } catch (error) {
         alert('Invalid JSON data: ' + error.message);
@@ -1132,7 +1134,9 @@ $('#download-json1').click(function () {
         }
 
         const jsonData = window.DSS_DOCUMENTS.read(jsonInput1);
-        const jsonContent = JSON.stringify(jsonData, null, 2);
+        const jsonContent = window.DSS_DOCUMENTS.serializeForDownload(jsonData, {
+            includeIds: document.getElementById('download-include-ids')?.checked
+        });
         downloadJsonFile(jsonContent, "json1.json");
     } catch (error) {
         alert('Invalid JSON data: ' + error.message);
@@ -1147,7 +1151,9 @@ $('#download-json2').click(function () {
         }
 
         const jsonData = window.DSS_DOCUMENTS.read(jsonInput2);
-        const jsonContent = JSON.stringify(jsonData, null, 2);
+        const jsonContent = window.DSS_DOCUMENTS.serializeForDownload(jsonData, {
+            includeIds: document.getElementById('download-include-ids')?.checked
+        });
         downloadJsonFile(jsonContent, "json2.json");
     } catch (error) {
         alert('Invalid JSON data: ' + error.message);
